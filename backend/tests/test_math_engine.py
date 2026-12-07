@@ -21,6 +21,69 @@ def test_square_root_number_parsing():
 
 
 @pytest.mark.parametrize(
+    ("expression", "expected"),
+    [
+        ("asin(x)", sp.asin(sp.Symbol("x"))),
+        ("acos(x)", sp.acos(sp.Symbol("x"))),
+        ("atan(x)", sp.atan(sp.Symbol("x"))),
+        ("acot(x)", sp.acot(sp.Symbol("x"))),
+        ("asec(x)", sp.asec(sp.Symbol("x"))),
+        ("acsc(x)", sp.acsc(sp.Symbol("x"))),
+    ],
+)
+def test_inverse_trigonometric_function_parsing(expression, expected):
+    assert parse_math_expression(expression) == expected
+
+
+
+@pytest.mark.parametrize(
+    ("expression", "expected"),
+    [
+        ("asin(x)", [("unit_interval", sp.Symbol("x"))]),
+        ("acos(x)", [("unit_interval", sp.Symbol("x"))]),
+        ("asec(x)", [("outside_unit_interval", sp.Symbol("x"))]),
+        ("acsc(x)", [("outside_unit_interval", sp.Symbol("x"))]),
+        ("atan(x)", []),
+        ("acot(x)", []),
+    ],
+)
+def test_inverse_trigonometric_domain_restrictions(
+    expression,
+    expected,
+):
+    from backend.app.math_engine import get_inverse_trig_restrictions
+
+    assert get_inverse_trig_restrictions(expression) == expected
+
+@pytest.mark.parametrize(
+    ("expression", "expected"),
+    [
+        ("pi", sp.pi),
+        ("pi/2", sp.pi / 2),
+        ("pi/4", sp.pi / 4),
+        ("2*pi", 2 * sp.pi),
+        ("3*pi/2", 3 * sp.pi / 2),
+        ("-pi/2", -sp.pi / 2),
+    ],
+)
+def test_pi_constant_parsing(expression, expected):
+    assert parse_math_expression(expression) == expected
+@pytest.mark.parametrize(
+    ("expression", "expected"),
+    [
+        ("asin(1/2)", sp.pi / 6),
+        ("acos(1/2)", sp.pi / 3),
+        ("atan(1)", sp.pi / 4),
+        ("acot(1)", sp.pi / 4),
+        ("asec(2)", sp.pi / 3),
+        ("acsc(2)", sp.pi / 6),
+    ],
+)
+def test_inverse_trigonometric_exact_value_parsing(expression, expected):
+    assert parse_math_expression(expression) == expected
+
+
+@pytest.mark.parametrize(
     "expression",
     [
         "__import__('os')",
@@ -229,7 +292,36 @@ def test_square_root_identity_with_empty_real_domain():
     assert "infinitely many" not in result["message"].lower()
     assert result["verified"] is True
     assert len(result["steps"]) == len(result["step_formulas"])
+@pytest.mark.parametrize(
+    ("problem", "expected"),
+    [
+        ("asin(x)=asin(x)", "All real values of x in [-1, 1]"),
+        ("acos(x)=acos(x)", "All real values of x in [-1, 1]"),
+        (
+            "asec(x)=asec(x)",
+            "All real values of x in (-∞, -1] ∪ [1, ∞)",
+        ),
+        (
+            "acsc(x)=acsc(x)",
+            "All real values of x in (-∞, -1] ∪ [1, ∞)",
+        ),
+        ("asin(1/2)=asin(1/2)", "All values of x"),
+        (
+            "asin(2)=asin(2)",
+            "No real values of x satisfy the original domain restrictions",
+        ),
+    ],
+)
+def test_inverse_trigonometric_identity_respects_real_domain(
+    problem,
+    expected,
+):
+    result = solve_math(problem)
 
+    assert result["success"] is True
+    assert result["answer"] == [expected]
+    assert result["verified"] is True
+    assert len(result["steps"]) == len(result["step_formulas"])
 
 def test_inconsistent_equation():
     result = solve_math("x-x=5")

@@ -5,7 +5,15 @@ import re
 import sympy as sp
 
 x = sp.Symbol("x")
-
+SUPPORTED_MATH_FUNCTIONS = {
+    "sqrt": sp.sqrt,
+    "asin": sp.asin,
+    "acos": sp.acos,
+    "atan": sp.atan,
+    "acot": sp.acot,
+    "asec": sp.asec,
+    "acsc": sp.acsc,
+}
 
 def prepare_expression(expression: str) -> str:
     """Normalize basic mathematical notation without evaluating code."""
@@ -42,16 +50,24 @@ def parse_node(node, depth=0):
     if isinstance(node, ast.Name):
         if node.id == "x":
             return x
-        raise ValueError("Only the variable x is supported.")
+
+        if node.id == "pi":
+            return sp.pi
+
+        raise ValueError(
+            "Only the variable x and constant pi are supported."
+        )
+
     if isinstance(node, ast.Call):
         if (
             not isinstance(node.func, ast.Name)
-            or node.func.id != "sqrt"
+            or node.func.id not in SUPPORTED_MATH_FUNCTIONS
             or len(node.args) != 1
             or node.keywords
         ):
             raise ValueError(
-                "Only sqrt() with one argument is supported."
+                "Only supported mathematical functions "
+                "with one argument are allowed."
             )
 
         argument_node = node.args[0]
@@ -63,7 +79,8 @@ def parse_node(node, depth=0):
             raise ValueError("Nested function calls are not supported.")
 
         argument = parse_node(argument_node, depth + 1)
-        return sp.sqrt(argument)
+
+        return SUPPORTED_MATH_FUNCTIONS[node.func.id](argument)
 
     if isinstance(node, ast.UnaryOp):
         value = parse_node(node.operand, depth + 1)
@@ -174,6 +191,90 @@ def get_square_root_radicands(expression: str):
             radicands.append(parse_node(node.args[0]))
 
     return radicands
+
+def get_inverse_trig_restrictions(expression: str):
+    """Collect inverse-trigonometric arguments and their real domains."""
+    prepared = prepare_expression(expression)
+
+    try:
+        tree = ast.parse(prepared, mode="eval")
+    except SyntaxError:
+        raise ValueError("Invalid mathematical expression.")
+
+    if sum(1 for _ in ast.walk(tree)) > 80:
+        raise ValueError("Expression is too complex.")
+
+    restrictions = []
+
+    domain_functions = {
+        "asin": "unit_interval",
+        "acos": "unit_interval",
+        "asec": "outside_unit_interval",
+        "acsc": "outside_unit_interval",
+    }
+
+    for node in ast.walk(tree):
+        if not (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Name)
+            and node.func.id in domain_functions
+        ):
+            continue
+
+        if len(node.args) != 1 or node.keywords:
+            raise ValueError(
+                "Inverse-trigonometric functions require one argument."
+            )
+
+        argument = parse_node(node.args[0])
+
+        restrictions.append(
+            (domain_functions[node.func.id], argument)
+        )
+
+    return restrictions
+def solve_real_domain_condition(condition, variable):
+    """Solve a real-domain condition for the given variable."""
+    if condition is sp.true:
+        return sp.S.Reals
+
+    if condition is sp.false:
+        return sp.S.EmptySet
+
+    return sp.solve_univariate_inequality(
+        condition,
+        variable,
+        relational=False,
+    )
+
+
+def get_inverse_trig_real_domain(restriction_type, argument, variable):
+    """Calculate the real domain required by an inverse-trig argument."""
+    if restriction_type == "unit_interval":
+        lower = solve_real_domain_condition(
+            argument >= -1,
+            variable,
+        )
+        upper = solve_real_domain_condition(
+            argument <= 1,
+            variable,
+        )
+
+        return sp.Intersection(lower, upper)
+
+    if restriction_type == "outside_unit_interval":
+        lower = solve_real_domain_condition(
+            argument <= -1,
+            variable,
+        )
+        upper = solve_real_domain_condition(
+            argument >= 1,
+            variable,
+        )
+
+        return sp.Union(lower, upper)
+
+    raise ValueError("Unsupported inverse-trigonometric domain restriction.")
 
 
 def format_value(value) -> str:
@@ -1953,7 +2054,10 @@ def solve_math(problem: str) -> dict:
                 get_square_root_radicands(left)
                 + get_square_root_radicands(right)
             )
-
+            inverse_trig_restrictions = (
+                get_inverse_trig_restrictions(left)
+                + get_inverse_trig_restrictions(right)
+            )
             allowed_domain = sp.S.Reals
             unknown_domain = False
 
@@ -1981,7 +2085,29 @@ def solve_math(problem: str) -> dict:
                     TypeError,
                 ):
                     unknown_domain = True
+            # Apply real-domain restrictions from inverse-trigonometric functions.
+            for restriction_type, argument in inverse_trig_restrictions:
+                try:
+                    inverse_domain = get_inverse_trig_real_domain(
+                        restriction_type,
+                        argument,
+                        x,
+                    )
 
+                    candidate_domain = sp.Intersection(
+                        allowed_domain,
+                        inverse_domain,
+                    )
+
+                    format_real_domain(candidate_domain)
+                    allowed_domain = candidate_domain
+
+                except (
+                    NotImplementedError,
+                    ValueError,
+                    TypeError,
+                ):
+                    unknown_domain = True
             # Find values that make an original denominator zero.
             for restriction in denominator_restrictions:
                 restriction_numerator = sp.together(
@@ -2080,6 +2206,20 @@ def solve_math(problem: str) -> dict:
 
                 step_formulas.append(
                     r"\text{Allowed real domain: }"
+                    + sp.latex(allowed_domain)
+                )
+
+            if inverse_trig_restrictions and not unknown_domain:
+                domain_text = format_real_domain(allowed_domain)
+
+                steps.append(
+                    "Inverse-trigonometric functions require their "
+                    "arguments to belong to their real domains. "
+                    f"The allowed real domain is {domain_text}."
+                )
+
+                step_formulas.append(
+                    r"\text{Inverse-trigonometric domain: }"
                     + sp.latex(allowed_domain)
                 )
 
